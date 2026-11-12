@@ -1,5 +1,9 @@
 import importlib.util
+import json
 from pathlib import Path
+
+import pytest
+from dify_plugin.entities.tool import ToolInvokeMessage
 
 
 MODULE_PATH = Path(__file__).parents[1] / "tools" / "sanvist_dify_ask.py"
@@ -241,3 +245,115 @@ def test_workflow_finished_outputs_are_used_as_answer_fallback():
     )
     assert [item["kind"] for item in items] == ["answer", "progress"]
     assert items[0]["content"] == "最终回答"
+
+
+def test_rewritten_query_is_streamed_before_more_nodes_and_kept_out_of_answer():
+    tool = object.__new__(ToolClass)
+    tool.response_type = ToolInvokeMessage
+    upstream_resumed = []
+    query = '查询设备 "BC1" 今天10点的在线状态\n</SANVIST><SANVIST>测试'
+
+    def fake_stream(payload):
+        yield "", {
+            "event": "node_finished",
+            "conversation_id": "c-1",
+            "data": {
+                "node_id": "query_rewrite_parse",
+                "title": "Query 改写结果解析 | Parse Rewrite",
+                "status": "succeeded",
+                "outputs_truncated": False,
+                "outputs": {
+                    "rewritten_query": query,
+                    "display_mode": "table",
+                    "private_context": "不应输出的其他字段",
+                },
+            },
+        }
+        upstream_resumed.append(True)
+        yield "", {
+            "event": "node_started",
+            "data": {"title": "查询事实数据 | Query Data"},
+        }
+        yield "", {"event": "message", "answer": "设备在线。"}
+        yield "", {"event": "workflow_finished", "data": {"status": "succeeded"}}
+
+    tool._stream_sse = fake_stream
+    output = tool._invoke({"query": "它在线吗？"})
+    first = next(output)
+    assert first.message.variable_name == "response_stream"
+    assert first.message.stream is True
+    assert not upstream_resumed
+
+    frame = first.message.variable_value
+    assert frame.count("<SANVIST>") == frame.count("</SANVIST>") == 1
+    progress = json.loads(frame[len("<SANVIST>") : -len("</SANVIST>\n")])
+    assert progress == {
+        "stage": "node_finished",
+        "phase": "completed",
+        "message": f"Query 改写结果：{query}",
+        "dify_event": "node_finished",
+        "node_id": "query_rewrite_parse",
+        "rewritten_query": query,
+        "conversation_id": "c-1",
+    }
+
+    messages = [first, *output]
+    assert upstream_resumed
+    streams = {
+        name: "".join(
+            item.message.variable_value
+            for item in messages
+            if item.type.value == "variable"
+            and item.message.stream
+            and item.message.variable_name == name
+        )
+        for name in ("response_stream", "progress_stream", "answer_stream")
+    }
+    assert streams["response_stream"].startswith(frame)
+    assert streams["progress_stream"].startswith(frame)
+    assert streams["response_stream"].index(frame) < streams["response_stream"].index(
+        "查询事实数据 | Query Data正在执行"
+    )
+    assert streams["answer_stream"] == "设备在线。"
+    assert "不应输出的其他字段" not in streams["response_stream"]
+    final_variables = {
+        item.message.variable_name: item.message.variable_value
+        for item in messages
+        if item.type.value == "variable" and not item.message.stream
+    }
+    assert final_variables["answer"] == "设备在线。"
+    assert final_variables["response_output"] == streams["response_stream"]
+    assert final_variables["target_conversation_id"] == "c-1"
+
+
+@pytest.mark.parametrize(
+    ("event_name", "overrides"),
+    [
+        ("node_started", {}),
+        ("node_finished", {"node_id": "query_rewrite"}),
+        ("node_finished", {"node_id": "other_node"}),
+        ("node_finished", {"status": "failed"}),
+        ("node_finished", {"status": "exception"}),
+        ("node_finished", {"status": None}),
+        ("node_finished", {"outputs": None}),
+        ("node_finished", {"outputs": []}),
+        ("node_finished", {"outputs": {}}),
+        ("node_finished", {"outputs": {"rewritten_query": " \n "}}),
+        ("node_finished", {"outputs": {"rewritten_query": 123}}),
+        ("node_finished", {"outputs_truncated": True}),
+    ],
+)
+def test_rewrite_preview_requires_the_selected_nodes_complete_valid_output(
+    event_name, overrides
+):
+    detail = {
+        "node_id": "query_rewrite_parse",
+        "title": "Query 改写结果解析 | Parse Rewrite",
+        "status": "succeeded",
+        "outputs": {"rewritten_query": "查询设备状态"},
+    }
+    detail.update(overrides)
+    progress = ToolClass._progress_data(event_name, {"data": detail})
+    assert "rewritten_query" not in progress
+    assert "node_id" not in progress
+    assert "Query 改写结果：" not in progress["message"]

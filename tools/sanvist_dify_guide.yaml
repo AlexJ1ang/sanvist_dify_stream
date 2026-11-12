@@ -53,6 +53,16 @@ parameters:
       en_US: Bind the upstream operator_role variable. The value is passed through unchanged.
       zh_Hans: 绑定上游 operator_role 变量，英文值将原样传给作业指导 Dify 应用。
     form: form
+  - name: channel
+    type: string
+    required: false
+    label:
+      en_US: Client channel
+      zh_Hans: 来源渠道
+    human_description:
+      en_US: Bind the upstream channel (vehicle, app, or pc). Leave empty to omit.
+      zh_Hans: 绑定上游 channel（vehicle、app 或 pc），转发给作业指导 Dify 应用；留空则不传。
+    form: form
   - name: inspection_image
     type: file
     required: false

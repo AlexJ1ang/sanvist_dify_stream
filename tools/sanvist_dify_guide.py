@@ -191,6 +191,9 @@ class SanvistDifyGuideTool(Tool):
             "device_model": device_model,
             "operator_role": operator_role,
         }
+        channel = str(parameters.get("channel") or "").strip().lower()
+        if channel in {"vehicle", "app", "pc"}:
+            inputs["channel"] = channel
         if inspection_image is not None:
             inputs["inspection_image"] = inspection_image
         payload = {

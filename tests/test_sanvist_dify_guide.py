@@ -1,6 +1,7 @@
 import importlib.util
 from pathlib import Path
 
+import pytest
 import yaml
 from dify_plugin.entities.tool import ToolInvokeMessage
 
@@ -121,6 +122,46 @@ def test_payload_forwards_operator_role_and_inspection_image():
         },
     }
     assert captured["files"] == []
+
+
+def test_channel_is_an_optional_bindable_string():
+    declaration_path = MODULE_PATH.with_suffix(".yaml")
+    declaration = yaml.safe_load(declaration_path.read_text(encoding="utf-8"))
+    parameter = next(
+        item for item in declaration["parameters"] if item["name"] == "channel"
+    )
+
+    assert parameter["type"] == "string"
+    assert parameter["form"] == "form"
+    assert parameter["required"] is False
+    assert "default" not in parameter
+
+
+@pytest.mark.parametrize(
+    ("channel", "expected"),
+    [
+        ("vehicle", "vehicle"),
+        (" APP ", "app"),
+        ("pc", "pc"),
+        ("", None),
+        ("web", None),
+    ],
+)
+def test_payload_forwards_only_supported_channels(channel, expected):
+    tool = object.__new__(GuideTool)
+    captured = {}
+
+    def fake_stream(payload):
+        captured.update(payload)
+        return iter([("", {"event": "message", "answer": "作业步骤"})])
+
+    tool._stream_sse = fake_stream
+    list(tool._call_guide("如何检查设备", {"user_id": "u-1", "channel": channel}))
+
+    if expected is None:
+        assert "channel" not in captured["inputs"]
+    else:
+        assert captured["inputs"]["channel"] == expected
 
 
 def test_local_inspection_image_uses_absolute_preview_url():
