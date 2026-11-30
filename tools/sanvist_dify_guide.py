@@ -194,6 +194,18 @@ class SanvistDifyGuideTool(Tool):
         channel = str(parameters.get("channel") or "").strip().lower()
         if channel in {"vehicle", "app", "pc"}:
             inputs["channel"] = channel
+        language = str(parameters.get("language") or "").strip().lower()
+        language = language.replace("（", "(").replace("）", ")").replace("_", "-")
+        label, separator, locale = language.rpartition("(")
+        if separator and label.strip() and locale.endswith(")"):
+            language = locale[:-1].strip()
+        if language in {
+            "zh", "zh-cn", "zh-tw", "zh-hk", "zh-hans", "zh-hant",
+            "chinese", "中文", "简体中文", "繁體中文", "繁体中文",
+        }:
+            inputs["language"] = "zh"
+        elif language in {"en", "en-us", "en-gb", "english", "英文", "英语", "英語"}:
+            inputs["language"] = "en"
         if inspection_image is not None:
             inputs["inspection_image"] = inspection_image
         payload = {

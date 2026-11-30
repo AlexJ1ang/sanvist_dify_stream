@@ -265,29 +265,12 @@ class SanvistDifyAskTool(Tool):
                 "agent_thought": "目标 Dify 应用正在分析",
             }.get(event_name, "目标 Dify 应用正在处理")
 
-        progress = {
+        return {
             "stage": event_name,
             "phase": phase,
             "message": message,
             "dify_event": event_name,
         }
-        # Display the validated query used downstream, not the LLM's raw JSON.
-        if (
-            event_name == "node_finished"
-            and detail.get("node_id") == "query_rewrite_parse"
-            and str(detail.get("status") or "").lower() == "succeeded"
-            and not detail.get("outputs_truncated")
-        ):
-            outputs = detail.get("outputs")
-            rewritten_query = (
-                outputs.get("rewritten_query") if isinstance(outputs, dict) else None
-            )
-            if isinstance(rewritten_query, str) and rewritten_query.strip():
-                rewritten_query = rewritten_query.strip()
-                progress["node_id"] = "query_rewrite_parse"
-                progress["rewritten_query"] = rewritten_query
-                progress["message"] = f"Query 改写结果：{rewritten_query}"
-        return progress
 
     @staticmethod
     def _frame_progress(progress: dict[str, Any]) -> str:
@@ -296,8 +279,6 @@ class SanvistDifyAskTool(Tool):
             ensure_ascii=False,
             separators=(",", ":"),
         )
-        # Query text may contain protocol tags; keep them inside the JSON string.
-        payload = payload.replace("<", "\\u003c").replace(">", "\\u003e")
         return f"<SANVIST>{payload}</SANVIST>\n"
 
     @staticmethod
